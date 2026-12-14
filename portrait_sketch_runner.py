@@ -10,12 +10,7 @@ from PIL import Image, ImageOps
 from ai_edge_litert.interpreter import Interpreter
 
 
-def main() -> int:
-    if len(sys.argv) != 4:
-        print("Usage: portrait_sketch_runner.py MODEL INPUT_IMAGE OUTPUT_IMAGE", file=sys.stderr)
-        return 2
-
-    model_path, input_path, output_path = map(Path, sys.argv[1:])
+def generate(model_path: Path, input_path: Path, output_path: Path) -> None:
     with Image.open(input_path) as opened:
         rgba = opened.convert("RGBA")
         white = Image.new("RGBA", rgba.size, "white")
@@ -46,6 +41,13 @@ def main() -> int:
     dark_strokes = 1.0 - (sketch - low) / (high - low)
     result = Image.fromarray(np.clip(dark_strokes * 255.0, 0, 255).astype(np.uint8), mode="L").convert("RGB")
     result.save(output_path, format="PNG")
+
+
+def main() -> int:
+    if len(sys.argv) != 4:
+        print("Usage: portrait_sketch_runner.py MODEL INPUT_IMAGE OUTPUT_IMAGE", file=sys.stderr)
+        return 2
+    generate(*map(Path, sys.argv[1:]))
     return 0
 
 

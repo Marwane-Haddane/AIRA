@@ -21,7 +21,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=Output
 OutputBaseFilename=AIRA-Setup-{#AppVersion}
-SetupIconFile=..\docs\aira.ico
+SetupIconFile=..\docs\aira-white.ico
 UninstallDisplayIcon={app}\AIRA.exe
 Compression=lzma2/fast
 SolidCompression=no
@@ -39,12 +39,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; everything from the PyInstaller build, minus local test/user data
-Source: "..\dist\AIRA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "aira.log,.env,archive\*,.webview\*"
+Source: "..\dist\AIRA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "aira.log,.env,archive\*,.webview\*,models\*,.artline-venv\*"
 
 [Icons]
-Name: "{group}\AIRA Dobot Drawing Studio"; Filename: "{app}\AIRA.exe"; IconFilename: "{app}\docs\aira.ico"
+Name: "{group}\AIRA Dobot Drawing Studio"; Filename: "{app}\AIRA.exe"; IconFilename: "{app}\docs\aira-white.ico"; AppUserModelID: "AIRA.DobotStudio"
 Name: "{group}\Uninstall AIRA"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\AIRA"; Filename: "{app}\AIRA.exe"; IconFilename: "{app}\docs\aira.ico"; Tasks: desktopicon
+Name: "{autodesktop}\AIRA"; Filename: "{app}\AIRA.exe"; IconFilename: "{app}\docs\aira-white.ico"; AppUserModelID: "AIRA.DobotStudio"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\AIRA.exe"; Description: "{cm:LaunchProgram,AIRA}"; Flags: nowait postinstall skipifsilent

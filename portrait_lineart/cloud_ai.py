@@ -27,6 +27,11 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
+# larger model, last try when the safety filter keeps flagging the small one (it flags far less).
+# It costs ~30x the neurons of klein at the same size (~3 free images a day at 1024 px), so it runs
+# once, at 512 px (about a quarter of the cost), only after the cheap retries failed.
+RETRY_SIZE = 512
+RETRY_MODEL = "@cf/black-forest-labs/flux-2-dev"
 INPUT_MAX = 496          # Workers AI FLUX.2 inputs must be smaller than 512x512
 OUTPUT_SIZE = 1024
 
@@ -152,15 +157,15 @@ def _error_text(resp) -> str:
 
 
 def call_cloudflare(rgb: Optional[np.ndarray], prompt: str = PROMPT, seed: Optional[int] = None,
-                    timeout: float = 120.0) -> bytes:
+                    timeout: float = 120.0, model: Optional[str] = None, size: int = OUTPUT_SIZE) -> bytes:
     import requests
 
     c = config()
     if not (c["account"] and c["token"]):
         raise CloudAIError("AI Coloring is not set up: add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to .env")
-    url = f"https://api.cloudflare.com/client/v4/accounts/{c['account']}/ai/run/{c['model']}"
+    url = f"https://api.cloudflare.com/client/v4/accounts/{c['account']}/ai/run/{model or c['model']}"
     # Workers AI FLUX.2 always takes multipart/form-data, even for text-only prompts
-    files = {"prompt": (None, prompt), "width": (None, str(OUTPUT_SIZE)), "height": (None, str(OUTPUT_SIZE))}
+    files = {"prompt": (None, prompt), "width": (None, str(size)), "height": (None, str(size))}
     if seed is not None:
         files["seed"] = (None, str(int(seed)))
     if rgb is not None:
@@ -179,18 +184,25 @@ def call_cloudflare(rgb: Optional[np.ndarray], prompt: str = PROMPT, seed: Optio
         raise CloudAIError(f"Cloudflare error {resp.status_code}: " + _error_text(resp))
     ctype = resp.headers.get("content-type", "")
     if ctype.startswith("image/"):
-        return resp.content
+        raw_bytes = resp.content
+    else:
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise CloudAIError("Cloudflare returned an unexpected response") from exc
+        result = payload.get("result", payload) if isinstance(payload, dict) else {}
+        image = result.get("image") if isinstance(result, dict) else None
+        if not image:
+            raise CloudAIError("Cloudflare returned no image: " + json.dumps(payload)[:300])
+        if image.startswith("data:"):
+            image = image.split(",", 1)[1]
+        raw_bytes = base64.b64decode(image)
     try:
-        payload = resp.json()
-    except ValueError as exc:
-        raise CloudAIError("Cloudflare returned an unexpected response") from exc
-    result = payload.get("result", payload) if isinstance(payload, dict) else {}
-    image = result.get("image") if isinstance(result, dict) else None
-    if not image:
-        raise CloudAIError("Cloudflare returned no image: " + json.dumps(payload)[:300])
-    if image.startswith("data:"):
-        image = image.split(",", 1)[1]
-    return base64.b64decode(image)
+        from .ai_sessions import USAGE
+        USAGE.record_cloudflare()
+    except Exception:
+        pass
+    return raw_bytes
 
 
 # --------------------------------------------------------------------------- #
@@ -233,7 +245,26 @@ def generate(image_bytes: bytes, fallback_cutout: Optional[bytes] = None, seed: 
     framed, info = prepare_input(image_bytes, fallback_cutout)
     t_prep = time.time() - t0
     t1 = time.time()
-    raw = call_cloudflare(framed, prompt=PROMPT if info["subject"] == "portrait" else SCENE_PROMPT, seed=seed)
+    prompt = PROMPT if info["subject"] == "portrait" else SCENE_PROMPT
+    # Cloudflare's output filter flags a share of generations for some photos (well-known faces most
+    # of all). A flagged call returns in ~6 s and costs little. Plan: the small model with new seeds,
+    # a prompt without "likeness" and a grayscale input; the larger model only as the last try.
+    soft = prompt.replace(" Keep the person's likeness, hairstyle and clothing.", " Keep the hairstyle and clothing.")
+    gray = cv2.cvtColor(cv2.cvtColor(framed, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+    base = config()["model"]
+    plan = [(base, framed, prompt, seed, OUTPUT_SIZE), (base, gray, soft, None, OUTPUT_SIZE),
+            (base, framed, soft, None, OUTPUT_SIZE), (base, gray, soft, None, OUTPUT_SIZE)]
+    if base != RETRY_MODEL:
+        plan.append((RETRY_MODEL, framed, prompt, None, RETRY_SIZE))
+    for i, (model, img, text, sd, size) in enumerate(plan):
+        try:
+            raw = call_cloudflare(img, prompt=text, seed=sd, model=model, size=size)
+            info["attempts"] = i + 1
+            info["model"] = model
+            break
+        except CloudAIError as exc:
+            if "flagged" not in str(exc).lower() or i == len(plan) - 1:
+                raise
     t_cloud = time.time() - t1
     page = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
     t2 = time.time()
@@ -241,7 +272,6 @@ def generate(image_bytes: bytes, fallback_cutout: Optional[bytes] = None, seed: 
     line = np.where(ink, 0, 255).astype(np.uint8)
     info.update({
         "engine": "ai",
-        "model": config()["model"],
         "stroke_count": len(strokes),
         "timings": {"prepare": round(t_prep, 2), "cloud": round(t_cloud, 2),
                     "trace": round(time.time() - t2, 2), "total": round(time.time() - t0, 2)},

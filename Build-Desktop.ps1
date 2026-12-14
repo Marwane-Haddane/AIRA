@@ -1,25 +1,35 @@
 # Builds the AIRA desktop app (one folder, AIRA.exe) with PyInstaller.
-# Prerequisites: .\Setup-Clean-Line.ps1 has been run (creates .venv and downloads the models).
+# Prerequisites: 64-bit Python installed. Model weights are downloaded in Settings.
 # Output: dist\AIRA\AIRA.exe  (zip the whole dist\AIRA folder to share it)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $python)) { throw 'Run .\Setup-Clean-Line.ps1 first (it creates .venv).' }
+if (-not (Test-Path -LiteralPath $python)) {
+    & py -3 -m venv (Join-Path $PSScriptRoot '.venv')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the build Python environment.' }
+}
 
-& $python -m pip install --disable-pip-version-check 'pywebview>=5,<7' 'pyinstaller>=6.10,<7'
-if ($LASTEXITCODE -ne 0) { throw 'Could not install pywebview / PyInstaller.' }
+& $python -m pip install --disable-pip-version-check --no-cache-dir -r requirements.txt 'pyinstaller>=6.10,<7'
+if ($LASTEXITCODE -ne 0) { throw 'Could not install the desktop build dependencies.' }
 
-$icon = Join-Path $PSScriptRoot 'docs\aira.ico'
+$icon = Join-Path $PSScriptRoot 'docs\aira-white.ico'
 $iconArgs = @()
 if (Test-Path -LiteralPath $icon) { $iconArgs = @('--icon', $icon, '--add-data', "$icon;docs") }
 
 & $python -m PyInstaller --noconfirm --clean --windowed --name AIRA `
     --contents-directory . `
     --add-data 'robogenius_dobot_magician_3d_digital_twin_studio.html;.' `
+    --add-data 'aira_launch.html;.' `
     --add-data '.env.example;.' `
+    --add-data 'Setup-ArtLine.ps1;.' `
+    --add-data 'artline_runner.py;.' `
+    --add-data 'docs\aira-app-icon.jpg;docs' `
+    --add-data 'docs\aira-logo-mark.png;docs' `
+    --add-data 'docs\aira-launch-logo.png;docs' `
     --collect-data HersheyFonts `
     --collect-data faster_whisper `
+    --collect-binaries ai_edge_litert `
     --collect-submodules skimage `
     --hidden-import portrait_lineart.service `
     --hidden-import portrait_lineart.create `
@@ -27,6 +37,7 @@ if (Test-Path -LiteralPath $icon) { $iconArgs = @('--icon', $icon, '--add-data',
     --hidden-import portrait_lineart.cloud_ai `
     --hidden-import portrait_lineart.pipeline `
     --hidden-import portrait_lineart.vectorize `
+    --hidden-import portrait_lineart.ai_sessions `
     @iconArgs `
     aira_desktop.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
@@ -42,16 +53,6 @@ foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
     }
 }
 
-# Models the desktop engines use (ArtLine / U2-Net Portrait Sketch need their own Python and stay out)
-$dest = Join-Path $PSScriptRoot 'dist\AIRA\models'
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
-foreach ($name in 'face_detection_yunet_2023mar.onnx', 'face_parsing_resnet18.onnx', 'informative-drawings.onnx', 'u2net_human_seg.onnx') {
-    $src = Join-Path $PSScriptRoot "models\$name"
-    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $dest -Force }
-}
-$whisper = Join-Path $PSScriptRoot 'models\whisper-base'
-if (Test-Path -LiteralPath $whisper) { Copy-Item -LiteralPath $whisper -Destination $dest -Recurse -Force }
-
 Write-Host ''
 Write-Host 'Built: dist\AIRA\AIRA.exe'
-Write-Host 'Open it, then add your Cloudflare key in Settings (gear icon) to enable AI Coloring.'
+Write-Host 'Open Settings to install local models or configure AI Coloring.'

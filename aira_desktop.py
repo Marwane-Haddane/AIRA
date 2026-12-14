@@ -9,6 +9,7 @@ Build: powershell -ExecutionPolicy Bypass -File .\\Build-Desktop.ps1
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -23,6 +24,35 @@ def _app_root() -> Path:
     return Path(__file__).resolve().parent
 
 
+def _round_launch_window(window, radius: int = 26) -> None:
+    """Clip the native splash too: CSS cannot round a Windows 10 window."""
+    if sys.platform != "win32":
+        return
+
+    from System.Drawing import Region
+    from System.Drawing.Drawing2D import GraphicsPath
+
+    native = window.native
+
+    def apply_region(*_args) -> None:
+        width, height = int(native.Width), int(native.Height)
+        # WinForms dimensions are physical pixels; match the HTML radius at any DPI.
+        diameter = min(round(radius * 2 * native.DeviceDpi / 96), width, height)
+        path = GraphicsPath()
+        try:
+            path.AddArc(0, 0, diameter, diameter, 180, 90)
+            path.AddArc(width - diameter, 0, diameter, diameter, 270, 90)
+            path.AddArc(width - diameter, height - diameter, diameter, diameter, 0, 90)
+            path.AddArc(0, height - diameter, diameter, diameter, 90, 90)
+            path.CloseFigure()
+            native.Region = Region(path)
+        finally:
+            path.Dispose()
+
+    native.SizeChanged += apply_region
+    apply_region()
+
+
 def main() -> None:
     root = _app_root()
     os.chdir(root)
@@ -34,34 +64,102 @@ def main() -> None:
         log = open(root / "aira.log", "a", buffering=1, encoding="utf-8")
         sys.stdout = sys.stderr = log
         faulthandler.enable(log)
-    os.environ.setdefault("AIRA_MODELS", str(root / "models"))
     sys.path.insert(0, str(root))
 
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIRA.DobotStudio")
+
     import webview  # pywebview
-    import dobot_service
+    # Show the lightweight launcher before importing the service or loading CDN scripts.
+    stopped = threading.Event()
+    handed_off = threading.Event()
+    booted = threading.Event()
+    lifecycle = threading.RLock()
+    httpd = None
+    service = None
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), dobot_service.RoboGeniusHandler)
-    port = httpd.server_address[1]
-    threading.Thread(target=httpd.serve_forever, name="aira-service", daemon=True).start()
+    class LaunchAPI:
+        def close_launch(self) -> None:
+            splash.destroy()
 
+        def startup_step(self, text: str) -> None:
+            if not stopped.is_set() and not handed_off.is_set():
+                splash.evaluate_js(f"window.setLaunchStatus({json.dumps(str(text))})")
+
+        def studio_ready(self) -> None:
+            with lifecycle:
+                if stopped.is_set() or handed_off.is_set():
+                    return
+                handed_off.set()
+                window.show()
+                splash.destroy()
+
+    api = LaunchAPI()
+    splash = webview.create_window(
+        "Opening AIRA", url=str(root / "aira_launch.html"), js_api=api,
+        width=550, height=374, resizable=False, frameless=True,
+        easy_drag=True, shadow=True, background_color="#ffffff",
+    )
     window = webview.create_window(
-        "AIRA · Dobot Drawing Studio",
-        f"http://127.0.0.1:{port}/",
-        width=1440, height=900, min_size=(1024, 680), background_color="#090d15",
+        "AIRA · Dobot Drawing Studio", js_api=api, hidden=True,
+        width=1440, height=900, min_size=(1024, 680), background_color="#ffffff",
     )
 
     def _shutdown() -> None:
-        try:
-            dobot_service.LINK.stop_job()
-            dobot_service.LINK.disconnect()
-        except Exception:
-            pass
-        httpd.shutdown()
+        nonlocal httpd
+        with lifecycle:
+            stopped.set()
+            server, httpd = httpd, None
+        if service is not None:
+            try:
+                service.LINK.stop_job()
+                service.LINK.disconnect()
+            except Exception:
+                pass
+        if server is not None:
+            server.shutdown()
+            server.server_close()
 
+    def _splash_closed() -> None:
+        if not handed_off.is_set():
+            _shutdown()
+            window.destroy()
+
+    def _start_studio() -> None:
+        nonlocal httpd, service
+        if booted.is_set() or stopped.is_set():
+            return
+        booted.set()
+        try:
+            import dobot_service
+
+            with lifecycle:
+                if stopped.is_set():
+                    return
+                service = dobot_service
+                httpd = ThreadingHTTPServer(("127.0.0.1", 0), service.RoboGeniusHandler)
+                port = httpd.server_address[1]
+                threading.Thread(target=httpd.serve_forever, name="aira-service", daemon=True).start()
+                service.warm_up()
+                api.startup_step("Preparing your workspace…")
+                window.load_url(f"http://127.0.0.1:{port}/")
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            if not stopped.is_set():
+                splash.evaluate_js(f"window.setLaunchError({json.dumps(str(exc))})")
+
+    splash.events.before_show += _round_launch_window
+    splash.events.loaded += _start_studio
+    splash.events.closed += _splash_closed
     window.events.closed += _shutdown
-    icon = root / "docs" / "aira.ico"
-    webview.start(private_mode=False, storage_path=str(root / ".webview"),
-                  icon=str(icon) if icon.is_file() else None)
+    icon = root / "docs" / "aira-white.ico"
+    try:
+        webview.start(private_mode=False, storage_path=str(root / ".webview"),
+                      icon=str(icon) if icon.is_file() else None)
+    finally:
+        _shutdown()
 
 
 if __name__ == "__main__":

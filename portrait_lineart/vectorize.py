@@ -24,8 +24,23 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
-from scipy.ndimage import convolve, gaussian_filter1d
-from skimage.morphology import skeletonize
+# scipy / scikit-image take tens of seconds to import on a cold start: import them only in the
+# functions that need them, so text and SVG export stay instant
+
+
+def skeletonize(img):
+    from skimage.morphology import skeletonize as _sk
+    return _sk(img)
+
+
+def convolve(*args, **kwargs):
+    from scipy.ndimage import convolve as _cv
+    return _cv(*args, **kwargs)
+
+
+def gaussian_filter1d(*args, **kwargs):
+    from scipy.ndimage import gaussian_filter1d as _g
+    return _g(*args, **kwargs)
 
 Point = Tuple[float, float]
 Stroke = List[Point]

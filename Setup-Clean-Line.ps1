@@ -16,8 +16,8 @@ New-Item -ItemType Directory -Path $modelDir -Force | Out-Null
 $models = @(
     @('face_parsing_resnet18.onnx', 'https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx', 50000000, '53 MB BiSeNet face parsing'),
     @('u2net_human_seg.onnx', 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net_human_seg.onnx', 170000000, '176 MB person matting'),
-    @('informative-drawings.onnx', 'https://huggingface.co/rocca/informative-drawings-line-art-onnx/resolve/main/informative-drawings.onnx', 16000000, '17 MB line-art network'),
-    @('face_detection_yunet_2023mar.onnx', 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx', 200000, '0.2 MB YuNet face detector')
+    @('informative-drawings.onnx', 'https://huggingface.co/rocca/informative-drawings-line-art-onnx/resolve/main/model.onnx', 16000000, '17 MB line-art network'),
+    @('face_detection_yunet_2023mar.onnx', 'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx', 200000, '0.2 MB YuNet face detector')
 )
 
 foreach ($m in $models) {

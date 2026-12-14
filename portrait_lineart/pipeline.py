@@ -27,12 +27,12 @@ os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
+from model_manager import MODELS
 
 from .vectorize import (VectorizeParams, ink_to_strokes, polyline_length,
                         render_strokes, strokes_to_svg)
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS = Path(os.environ.get("AIRA_MODELS", str(ROOT / "models")))
 
 
 def _first_existing(*paths: Path) -> Optional[Path]:
@@ -262,8 +262,11 @@ def _boundary_between(parse: np.ndarray, a_labels, b_labels, width: int = 2) -> 
     return (cv2.dilate(a, k) & cv2.dilate(b, k)).astype(bool)
 
 
-def _keep_long_components(ink: np.ndarray, min_len_px: float) -> np.ndarray:
-    """Keep connected ink pieces whose skeleton is at least min_len_px long."""
+def _keep_long_components(ink: np.ndarray, min_len_px: float, max_ratio: float = 0.0) -> np.ndarray:
+    """Keep connected ink pieces whose skeleton is at least min_len_px long.
+
+    max_ratio > 0 also drops tangled pieces (curl / pattern meshes): skeleton length more than
+    max_ratio times the piece's bounding-box diagonal."""
     from skimage.morphology import skeletonize
     n, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     if n <= 1:
@@ -271,6 +274,9 @@ def _keep_long_components(ink: np.ndarray, min_len_px: float) -> np.ndarray:
     sk = skeletonize(ink)
     lengths = np.bincount(labels[sk], minlength=n)
     keep = lengths >= min_len_px
+    if max_ratio > 0:
+        diag = np.hypot(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+        keep &= lengths <= max_ratio * np.maximum(diag, 1)
     keep[0] = False
     return keep[labels]
 
@@ -637,11 +643,11 @@ def _hair_flow(gray: np.ndarray, hair: np.ndarray, S: int, density: float, seed:
         cv2.MORPH_ELLIPSE, (int(S * 0.018) | 1,) * 2)).astype(bool)
     if inside.sum() < 50:
         return []
-    spacing = S * (0.062 - 0.036 * density)
+    spacing = S * (0.050 - 0.032 * density)
     sep = spacing * 0.42
     step = 2.0
-    max_len = S * (0.14 + 0.10 * density)
-    min_len = S * 0.035
+    max_len = S * (0.18 + 0.12 * density)
+    min_len = S * 0.025
     occ = np.zeros((S, S), np.uint8)
     rng = np.random.RandomState(seed)
     gy, gx = np.mgrid[spacing / 2:S:spacing, spacing / 2:S:spacing]
@@ -659,12 +665,12 @@ def _hair_flow(gray: np.ndarray, hair: np.ndarray, S: int, density: float, seed:
             xi, yi = int(x), int(y)
             if not (0 <= xi < S and 0 <= yi < S) or not inside[yi, xi] or occ[yi, xi]:
                 break
-            if coh[yi, xi] < 0.08:
+            if coh[yi, xi] < 0.05:
                 break
             ndx, ndy = fx[yi, xi], fy[yi, xi]
             if ndx * dx + ndy * dy < 0:
                 ndx, ndy = -ndx, -ndy
-            if ndx * dx + ndy * dy < 0.85:  # > ~32 degree turn per step: stop
+            if ndx * dx + ndy * dy < 0.75:  # > ~41 degree turn per step: stop
                 break
             dx, dy = 0.6 * dx + 0.4 * ndx, 0.6 * dy + 0.4 * ndy
             nrm = (dx * dx + dy * dy) ** 0.5 or 1.0
@@ -675,7 +681,7 @@ def _hair_flow(gray: np.ndarray, hair: np.ndarray, S: int, density: float, seed:
         return pts
 
     for s in seeds:
-        if occ[int(s[1]), int(s[0])] or coh[int(s[1]), int(s[0])] < 0.12:
+        if occ[int(s[1]), int(s[0])] or coh[int(s[1]), int(s[0])] < 0.08:
             continue
         fwd = trace(s, 1.0)
         bwd = trace(s, -1.0)
@@ -913,24 +919,31 @@ def generate(image_bytes: bytes, params: Optional[PipelineParams] = None,
     texture = _texture_map(on_white)
     zone_thr = np.full((S, S), 2.0, np.float32)  # >1 = never
     feat_zone = cv2.dilate(region("nose").astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))).astype(bool)
-    zone_thr[face_skin | ears] = 0.94 - 0.20 * det
+    zone_thr[face_skin | ears] = 0.86 - 0.20 * det
     zone_thr[neck] = 0.70 - 0.25 * det
     zone_thr[feat_zone] = 0.62 - 0.22 * det
-    zone_thr[hair] = 0.92 - 0.12 * hs if len(hair_lines) >= 4 else 0.80 - 0.25 * hs
-    cloth_thr = (0.88 - 0.30 * cl) + 0.30 * texture
+    zone_thr[hair] = (0.78 - 0.25 * hs + 0.30 * texture)[hair]  # busy curls: only the strongest lines
+    cloth_thr = (0.62 - 0.30 * cl) + 0.15 * texture
     zone_thr[cloth] = cloth_thr[cloth]
     zone_thr[beard | lips | nose] = 2.0       # drawn by their own layers
     zone_thr[~subject] = 2.0
-    net_ink = (ink_strength > zone_thr) & inner
+    # hysteresis: lines start where the ink is strong and continue along weaker ink
+    strong = (ink_strength > zone_thr) & inner
+    weak = (ink_strength > zone_thr * 0.6) & inner & (zone_thr < 1.5)
+    n_w, lab_w = cv2.connectedComponents(weak.astype(np.uint8), connectivity=8)
+    seeded = np.zeros(n_w, bool)
+    seeded[np.unique(lab_w[strong])] = True
+    seeded[0] = False
+    net_ink = seeded[lab_w] | strong
     kept = np.zeros_like(net_ink)
-    hair_min = S * (0.10 - 0.03 * hs) if len(hair_lines) >= 4 else S * (0.06 - 0.03 * hs)
-    for zone, ml in ((hair, hair_min),
-                     (cloth, S * (0.16 - 0.09 * cl)),
-                     (neck, S * 0.05),
-                     (face_skin | ears, S * (0.05 - 0.02 * det))):
+    hair_min = S * (0.05 - 0.025 * hs)
+    for zone, ml, ratio in ((hair, hair_min, 2.4),
+                            (cloth, S * (0.08 - 0.05 * cl), 0.0),
+                            (neck, S * 0.05, 0.0),
+                            (face_skin | ears, S * (0.035 - 0.015 * det), 0.0)):
         part = net_ink & zone
         if part.any():
-            kept |= _keep_long_components(part, ml)
+            kept |= _keep_long_components(part, ml, ratio)
     net_layer = cv2.dilate(kept.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (lw, lw)))
     if parse is not None:
         inside_feat = cv2.dilate(region("u_lip", "l_lip", "mouth").astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)

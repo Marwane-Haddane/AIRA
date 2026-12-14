@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opening AIRA</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; background: #fff; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; color: #152c46; }
+    main { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 36px; border: 1px solid #e6ebef; border-radius: 26px; }
+    .close { position: absolute; top: 18px; right: 20px; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: #7c8791; font: 24px/1 "Segoe UI", sans-serif; cursor: pointer; }
+    .close:hover { background: #f0f4f7; color: #152c46; }
+    .close:focus-visible { outline: 2px solid #239ec7; outline-offset: 2px; }
+    .logo { width: 126px; height: 126px; object-fit: contain; }
+    h1 { margin: 18px 0 0; font-size: 29px; line-height: 1.2; font-weight: 600; letter-spacing: -.8px; }
+    .status { display: flex; align-items: center; justify-content: center; gap: 11px; margin-top: 30px; color: #7b8591; font-size: 14px; line-height: 1.5; }
+    .spinner { width: 16px; height: 16px; flex: 0 0 auto; border: 1.5px solid #e1e8ed; border-top-color: #249ec6; border-radius: 50%; animation: spin .9s linear infinite; }
+    .error { max-width: 380px; margin: 18px 0 0; color: #a13c35; font-size: 13px; line-height: 1.5; text-align: center; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: #249ec6; } }
+  </style>
+</head>
+<body>
+  <button class="close" type="button" aria-label="Cancel launch" title="Cancel launch" onclick="window.pywebview?.api.close_launch()">×</button>
+  <main>
+    <img class="logo" src="docs/aira-launch-logo.png" alt="AIRA robotic drawing arm">
+    <h1>AIRA</h1>
+    <div class="status" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="status">Opening your studio…</span>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+  <script>
+    window.setLaunchStatus = (text) => { document.getElementById('status').textContent = text; };
+    window.setLaunchError = (text) => {
+      window.setLaunchStatus('Unable to open the studio');
+      document.querySelector('.spinner').hidden = true;
+      const error = document.getElementById('error');
+      error.textContent = text;
+      error.hidden = false;
+    };
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') window.pywebview?.api.close_launch();
+    });
+  </script>
+</body>
+</html>

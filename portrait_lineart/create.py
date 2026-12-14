@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+from model_manager import WHISPER_DIR, installed
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / ".env"
-WHISPER_DIR = Path(os.environ.get("AIRA_WHISPER_MODEL", str(ROOT / "models" / "whisper-base")))
 
 DESCRIBE_TEMPLATE = (
     "A clean coloring book page of {subject}. Black and white line art, smooth uniform black outlines of "
@@ -57,17 +57,20 @@ def _mask(value: str) -> str:
     return value[:4] + "…" + value[-4:] if len(value) > 10 else "…"
 
 
-def settings_status() -> Dict[str, Any]:
+def settings_status(refresh_sessions: bool = False) -> Dict[str, Any]:
     from .cloud_ai import config
+    from .ai_sessions import USAGE
     c = config()
+    configured = bool(c["account"] and c["token"])
     return {
         "cloudflare": {
-            "configured": bool(c["account"] and c["token"]),
+            "configured": configured,
             "account_hint": _mask(c["account"]),
             "token_hint": _mask(c["token"]),
             "model": c["model"],
         },
-        "whisper": {"available": (WHISPER_DIR / "model.bin").is_file(), "model": "Whisper base (offline)"},
+        "ai_sessions": USAGE.snapshot(refresh=refresh_sessions, cloudflare_configured=configured),
+        "whisper": {"available": installed("whisper"), "model": "Whisper base (offline)"},
         "fonts": FONTS,
     }
 
@@ -108,13 +111,44 @@ def save_settings(body: Dict[str, Any]) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Describe -> AI coloring page -> strokes
 # --------------------------------------------------------------------------- #
-def describe(prompt: str, seed: Optional[int] = None) -> Dict[str, Any]:
+def describe(prompt: str, seed: Optional[int] = None, provider: Optional[str] = None) -> Dict[str, Any]:
     from PIL import Image
-    from .cloud_ai import OUTPUT_SIZE, call_cloudflare, config, page_to_strokes
+    from .ai_sessions import USAGE, generate_svg_drawing
+    from .cloud_ai import CloudAIError, OUTPUT_SIZE, call_cloudflare, config, is_configured, page_to_strokes
 
     subject = " ".join(str(prompt or "").split())[:300]
     if not subject:
         raise ValueError("Describe what to draw, for example: a cat sitting on a chair")
+
+    chosen = str(provider or USAGE.preferred_provider or "auto").strip().lower()
+    if chosen in ("codex", "claude", "antigravity"):
+        try:
+            return generate_svg_drawing(subject, chosen)
+        except Exception as exc:
+            raise CloudAIError(str(exc)) from exc
+
+    if chosen == "auto":
+        if is_configured():
+            try:
+                t0 = time.time()
+                raw = call_cloudflare(None, prompt=DESCRIBE_TEMPLATE.format(subject=subject), seed=seed)
+                t_cloud = time.time() - t0
+                page = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
+                strokes, ink = page_to_strokes(page, OUTPUT_SIZE)
+                info = {"engine": "describe", "subject": subject, "model": config()["model"], "stroke_count": len(strokes),
+                        "timings": {"cloud": round(t_cloud, 2), "total": round(time.time() - t0, 2)}}
+                return {"strokes": strokes, "size": OUTPUT_SIZE, "line_image": np.where(ink, 0, 255).astype(np.uint8),
+                        "page": page, "info": info}
+            except CloudAIError as cloud_err:
+                try:
+                    return generate_svg_drawing(subject, "auto")
+                except Exception:
+                    raise cloud_err
+        try:
+            return generate_svg_drawing(subject, "auto")
+        except Exception as exc:
+            raise CloudAIError(str(exc)) from exc
+
     t0 = time.time()
     raw = call_cloudflare(None, prompt=DESCRIBE_TEMPLATE.format(subject=subject), seed=seed)
     t_cloud = time.time() - t0
@@ -129,11 +163,36 @@ def describe(prompt: str, seed: Optional[int] = None) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Text in a Hershey single-line font
 # --------------------------------------------------------------------------- #
+_FONT_CACHE: Dict[str, Any] = {}
+
+
 def _font(name: str):
-    from HersheyFonts import HersheyFonts
-    f = HersheyFonts()
-    f.load_default_font(name if name in FONTS else "futural")
-    return f
+    name = name if name in FONTS else "futural"
+    if name not in _FONT_CACHE:
+        from HersheyFonts import HersheyFonts
+        f = HersheyFonts()
+        f.load_default_font(name)
+        _FONT_CACHE[name] = f
+    return _FONT_CACHE[name]
+
+
+def font_previews(text: str) -> Dict[str, Any]:
+    """Live preview of one line of text in every font (no archive, a few ms per font)."""
+    first = str(text or "").replace(chr(13), "").split(chr(10))[0]
+    line = " ".join(first.split())[:32] or "Hello AIRA"
+    out = []
+    for fid, label in FONTS.items():
+        ss = _line_strokes(_font(fid), line, smooth=fid in SMOOTH_FONTS)
+        if not ss:
+            out.append({"id": fid, "label": label, "strokes": [], "box": [0, 0, 1, 1]})
+            continue
+        allp = np.vstack(ss)
+        lo, hi = allp.min(0), allp.max(0)
+        out.append({"id": fid, "label": label,
+                    "strokes": [[[round(float(x), 1), round(float(y), 1)] for x, y in st] for st in ss],
+                    "box": [round(float(lo[0]), 1), round(float(lo[1]), 1),
+                            round(float(max(hi[0] - lo[0], 1)), 1), round(float(max(hi[1] - lo[1], 1)), 1)]})
+    return {"ok": True, "text": line, "fonts": out}
 
 
 SMOOTH_FONTS = {"scripts", "scriptc", "cursive", "timesi", "gothiceng", "gothicger"}
@@ -230,8 +289,8 @@ _WHISPER_LOCK = threading.Lock()
 def _whisper():
     global _WHISPER
     if _WHISPER is None:
-        if not (WHISPER_DIR / "model.bin").is_file():
-            raise ValueError("Whisper base is not installed: run Setup-Clean-Line.ps1 (it downloads models/whisper-base)")
+        if not installed("whisper"):
+            raise ValueError("Install Whisper base in Settings → Local models to use voice input.")
         from faster_whisper import WhisperModel
         _WHISPER = WhisperModel(str(WHISPER_DIR), device="cpu", compute_type="int8",
                                 cpu_threads=max(1, (os.cpu_count() or 4)))

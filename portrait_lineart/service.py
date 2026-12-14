@@ -92,7 +92,7 @@ def create(kind: str, body: Dict[str, Any]) -> Dict[str, Any]:
     from . import create as cr
     if kind == "describe":
         with _LOCK:
-            out = cr.describe(str(body.get("prompt", "")))
+            out = cr.describe(str(body.get("prompt", "")), provider=body.get("provider"))
     elif kind == "text":
         out = cr.write_text(str(body.get("text", "")), str(body.get("font", "futural")))
     else:
