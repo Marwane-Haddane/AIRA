@@ -185,6 +185,7 @@ flowchart TB
 | `GET /api/status`, `/api/artline/status`, `/api/portrait-sketch/status` | Service, model and robot status |
 | `POST /api/portrait-sketch`, `/api/artline` | Run a local sketch model on the cutout |
 | `POST /api/connect`, `/api/disconnect` | Open or close the serial link (connecting reads the pose only) |
+| `POST /api/validate` | Check paths and calibration without hardware; issue a single-use validation receipt valid for 15 minutes |
 | `POST /api/draw` | Start a validated, confirmed job |
 | `POST /api/stop` | Stop the running job |
 
@@ -196,13 +197,25 @@ A robot arm holding a pen is still a robot arm. The local service **refuses a dr
 
 | Guard | Enforced in |
 | --- | --- |
-| The SVG has been **validated** in the app | `dobot_service.py` → job rejected otherwise |
+| The exact paths, paper calibration, pen heights and speed have a **valid, single-use service receipt** | `dobot_service.py` → changed, expired or reused jobs rejected |
 | The operator has **explicitly confirmed** the job | `dobot_service.py` |
 | All four physical checks are done: **workspace**, **pen**, **clearance**, **operator present** | `dobot_service.py` |
 | Every path stays inside the **validated paper area** | `dobot_service.py` |
 | There is at least one path to draw | `dobot_service.py` |
+| Pen-up Z is above pen-down Z; all coordinates and settings are finite numbers | `dobot_service.py` |
 
-Also by design: both services listen on **loopback only** (this computer), connecting to the robot **does not start motion**, request bodies are size-limited, and photos are processed locally. Keep the work area clear, stay by the robot during motion, and use the physical stop if anything looks wrong.
+Changing the artwork, preset or calibration clears approval and the four setup checks. The confirmation dialog freezes and displays the exact job settings. Physical jobs allow 1–150 paths, each with 2–12,000 points. A drawing that cannot pass physical validation can still be previewed on the digital twin. Stop revokes validation receipts; disconnect requests a force-stop before closing the serial link. A force-stop does not automatically lift the pen.
+
+Also by design: both services listen on **loopback only** (this computer), connecting to the robot **does not start motion**, and request bodies are size-limited. AI Coloring sends the cropped photo to Cloudflare; local sketch modes keep it on the computer. Keep the work area clear, stay by the robot during motion, and use the physical stop if anything looks wrong.
+
+Safety regression checks run without robot hardware or AI models:
+
+```powershell
+python -m unittest discover -s tests -v
+node --test tests/robot_safety_ui.cjs
+```
+
+The automated checks use mocked serial I/O and a DOM stub. They do not certify physical stopping time, pen calibration or real-world reach; those require supervised hardware verification.
 
 ## Run the main studio on Windows
 

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "robogenius",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["dobot_service.py"],
+      "port": 8767
+    }
+  ]
+}

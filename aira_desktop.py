@@ -95,16 +95,34 @@ def main() -> None:
                 window.show()
                 splash.destroy()
 
+        def window_control(self, action: str) -> None:
+            if action == "minimize":
+                window.minimize()
+            elif action == "maximize":
+                window.maximize()
+            elif action == "restore":
+                window.restore()
+            elif action == "close":
+                window.destroy()
+
     api = LaunchAPI()
     splash = webview.create_window(
         "Opening AIRA", url=str(root / "aira_launch.html"), js_api=api,
         width=550, height=374, resizable=False, frameless=True,
-        easy_drag=True, shadow=True, background_color="#ffffff",
+        easy_drag=True, shadow=False, background_color="#ffffff",
     )
     window = webview.create_window(
         "AIRA · Dobot Drawing Studio", js_api=api, hidden=True,
         width=1440, height=900, min_size=(1024, 680), background_color="#ffffff",
+        frameless=True, easy_drag=False, shadow=True,
     )
+
+    def _sync_maximize(value: bool) -> None:
+        if window.events.loaded.is_set() and not stopped.is_set():
+            window.evaluate_js(f"setDesktopMaximized({str(value).lower()})")
+
+    window.events.maximized += lambda: _sync_maximize(True)
+    window.events.restored += lambda: _sync_maximize(False)
 
     def _shutdown() -> None:
         nonlocal httpd

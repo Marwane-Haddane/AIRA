@@ -191,6 +191,37 @@
     .studio-btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
     .studio-btn-primary:disabled { opacity: 0.42; cursor: not-allowed; }
 
+    /* Native-looking desktop frame. The title row appears only in pywebview. */
+    #desktopTitleBar { display: none; }
+    html.desktop-app #desktopTitleBar {
+      display: flex; height: 44px; min-height: 44px; align-items: center;
+      background: var(--rg-panel); color: var(--rg-ink);
+      border-bottom: 1px solid var(--rg-border);
+      font-family: 'Archivo', 'Segoe UI', sans-serif;
+    }
+    .title-drag {
+      display: flex; align-items: center; gap: 9px; height: 100%;
+      flex: 1; min-width: 0; padding-left: 14px; cursor: default;
+    }
+    .title-logo { width: 24px; height: 24px; object-fit: contain; background: #fff; border-radius: 5px; }
+    .title-name { font-size: 12px; font-weight: 650; letter-spacing: -.1px; white-space: nowrap; }
+    .title-subtitle { font-size: 11px; color: var(--rg-muted); white-space: nowrap; }
+    .window-controls { display: flex; align-self: stretch; }
+    .window-control {
+      display: flex; align-items: center; justify-content: center;
+      width: 46px; height: 100%; border: 0; border-radius: 0;
+      color: var(--rg-muted); background: transparent; cursor: pointer;
+    }
+    .window-control:hover { background: var(--rg-hover); color: var(--rg-ink); }
+    .window-control.close:hover { background: #c42b32; color: #fff; }
+    .window-control:focus-visible { outline: 2px solid var(--rg-primary); outline-offset: -3px; }
+    .window-control svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.35; }
+    html.desktop-app #topHeader { min-height: 50px; height: 50px; background: var(--rg-panel); }
+    html.desktop-app #topHeader .header-brand { display: none; }
+    html.desktop-app #topHeader nav { margin-right: auto; }
+    html.desktop-app #headerCenter { margin-left: auto; }
+    @media (max-width: 760px) { .title-subtitle { display: none; } }
+
     /* Labeled Sidebar Tabs */
     .studio-tab {
       flex: 1; padding: 8px 6px; font-size: 11px; font-weight: 600;
@@ -331,7 +362,7 @@
     .preset-btn:hover { border-color: var(--rg-primary); background: var(--rg-hover); }
     .preset-btn.active { border-color: var(--rg-primary); background: var(--rg-soft); box-shadow: 0 0 0 1px var(--rg-primary); }
 
-    #leftSidebar { transition: width 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
+    #leftSidebar { transition: none; }
     #leftSidebar.sidebar-collapsed { width: 48px !important; }
     #leftSidebar.sidebar-collapsed #leftDrawerBody { display: none; }
     .rail-icon-btn {
@@ -484,6 +515,48 @@
       setTimeout(done, 20000);
       return { step, done, fail };
     })();
+  </script>
+
+  <!-- Desktop title bar: matches the active light or dark workspace theme. -->
+  <div id="desktopTitleBar" aria-label="AIRA window">
+    <div class="title-drag pywebview-drag-region" ondblclick="toggleDesktopMaximize()">
+      <img class="title-logo" src="/assets/aira-launch-logo.png" alt="" />
+      <span class="title-name">AIRA</span>
+      <span class="title-subtitle">Dobot Studio</span>
+    </div>
+    <div class="window-controls" aria-label="Window controls">
+      <button type="button" class="window-control" onclick="desktopWindowControl('minimize')" title="Minimize" aria-label="Minimize window">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10" /></svg>
+      </button>
+      <button type="button" id="desktopMaximizeButton" class="window-control" onclick="toggleDesktopMaximize()" title="Maximize" aria-label="Maximize window">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx=".5" /></svg>
+      </button>
+      <button type="button" class="window-control close" onclick="desktopWindowControl('close')" title="Close" aria-label="Close window">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" /></svg>
+      </button>
+    </div>
+  </div>
+  <script>
+    let desktopMaximized = false;
+    function desktopWindowControl(action) { window.pywebview?.api?.window_control(action); }
+    function toggleDesktopMaximize() { desktopWindowControl(desktopMaximized ? 'restore' : 'maximize'); }
+    function setDesktopMaximized(value) {
+      desktopMaximized = !!value;
+      const button = document.getElementById('desktopMaximizeButton');
+      if (button) {
+        button.title = desktopMaximized ? 'Restore' : 'Maximize';
+        button.setAttribute('aria-label', desktopMaximized ? 'Restore window' : 'Maximize window');
+        button.innerHTML = desktopMaximized
+          ? '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 1.5h7v7h-2M1.5 3.5h7v7h-7z" /></svg>'
+          : '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx=".5" /></svg>';
+      }
+    }
+    function revealDesktopTitleBar() {
+      if (window.pywebview?.api) document.documentElement.classList.add('desktop-app');
+    }
+    window.addEventListener('pywebviewready', revealDesktopTitleBar);
+    document.addEventListener('DOMContentLoaded', revealDesktopTitleBar);
+    window.addEventListener('load', revealDesktopTitleBar);
   </script>
 
   <!-- ==================== TOP COMMAND HEADER ==================== -->
@@ -1062,7 +1135,7 @@
                 <label class="text-[10px]" style="color:var(--rg-muted)">Paper center X (mm)<input id="paperCenterXInput" type="number" min="80" max="300" value="210" class="studio-input mt-1 w-full px-2 py-1 text-xs" oninput="onPaperCalibrationChanged()" /></label>
                 <label class="text-[10px]" style="color:var(--rg-muted)">Paper center Y (mm)<input id="paperCenterYInput" type="number" min="-120" max="120" value="0" class="studio-input mt-1 w-full px-2 py-1 text-xs" oninput="onPaperCalibrationChanged()" /></label>
                 <label class="text-[10px]" style="color:var(--rg-muted)">Paper size (mm)<input id="paperSizeInput" type="number" min="20" max="140" value="130" class="studio-input mt-1 w-full px-2 py-1 text-xs" oninput="onPaperCalibrationChanged()" /></label>
-                <label class="text-[10px]" style="color:var(--rg-muted)">Pen up / down Z (mm)<div class="flex gap-1 mt-1"><input id="penUpZInput" type="number" min="2" max="40" value="14" class="studio-input w-1/2 px-2 py-1 text-xs" oninput="refreshPhysicalDrawButton()" /><input id="penDownZInput" type="number" min="-5" max="10" value="0" class="studio-input w-1/2 px-2 py-1 text-xs" oninput="refreshPhysicalDrawButton()" /></div></label>
+                <label class="text-[10px]" style="color:var(--rg-muted)">Pen up / down Z (mm)<div class="flex gap-1 mt-1"><input id="penUpZInput" type="number" min="2" max="40" value="14" class="studio-input w-1/2 px-2 py-1 text-xs" oninput="onPenCalibrationChanged()" /><input id="penDownZInput" type="number" min="-5" max="10" value="0" class="studio-input w-1/2 px-2 py-1 text-xs" oninput="onPenCalibrationChanged()" /></div></label>
               </div>
               <label class="flex items-start gap-2 p-2 studio-subcard cursor-pointer text-[11px]">
                 <input id="safety-workspace" type="checkbox" class="mt-0.5 accent-sky-600 safety-check" onchange="refreshPhysicalDrawButton()" />
@@ -1502,6 +1575,11 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       lastPenPaperPos: null,
       pendingPhotoStrokes: null,
       photoSvgValidated: false,
+      validationToken: null,
+      validationFingerprint: null,
+      validationExpiresAt: 0,
+      approvalRevision: 0,
+      physicalConfirmation: null,
       photoReviewInProgress: false
     };
 
@@ -1558,6 +1636,8 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       renderer.setSize(w, h);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1792,6 +1872,9 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
     }
 
     function onPaperCalibrationChanged() {
+      invalidatePhysicalApproval();
+      plotterState.isPlaying = false;
+      updatePlayPauseButtonUI();
       const centerX = Number(document.getElementById('paperCenterXInput').value);
       const centerY = Number(document.getElementById('paperCenterYInput').value);
       const paperSize = Number(document.getElementById('paperSizeInput').value);
@@ -1801,9 +1884,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
         ROBOT_SPECS.paperCenterY = centerY;
         ROBOT_SPECS.paperSize = paperSize;
         updatePaperCalibrationGeometry();
-        if (plotterState.photoSvgValidated) {
-          buildMotionQueueFromStrokes(plotterState.strokes);
-        }
+        buildMotionQueueFromStrokes(plotterState.strokes);
         // Never show the complete toolpath before the arm has drawn it.
         clear3DToolpathLines();
       }
@@ -2910,6 +2991,8 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
     }
 
     function loadPlotPreset(presetKey) {
+      invalidatePhysicalApproval('Preset changed. Validate the drawing again before physical plotting.');
+      refreshPhysicalDrawButton();
       plotterState.photoReviewInProgress = false;
       plotterState.currentPreset = presetKey;
       document.querySelectorAll('.preset-btn').forEach((btn) => {
@@ -3045,7 +3128,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
           selectedPhotoStyleCanvases = { ai: null, clean: null, artline: null, u2net: null }; selectedPhotoCleanStrokes = null; selectedPhotoCleanKey = null;
           selectedPhotoCutout = null;
           plotterState.pendingPhotoStrokes = null;
-          plotterState.photoSvgValidated = false;
+          invalidatePhysicalApproval();
           plotterState.photoReviewInProgress = true;
           plotterState.isPlaying = false;
           document.getElementById('sourcePreview').src = event.target.result;
@@ -3097,7 +3180,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
     function invalidateVectorPreview() {
       if (!selectedPhotoCutout) return;
       plotterState.pendingPhotoStrokes = null;
-      plotterState.photoSvgValidated = false;
+      invalidatePhysicalApproval();
       document.getElementById('downloadSvgButton').disabled = true;
       document.getElementById('validateSvgButton').disabled = true;
       document.getElementById('validatedBanner').classList.add('hidden');
@@ -3119,7 +3202,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       selectedPhotoCutout = null;
       portraitPipelineToken++;
       plotterState.pendingPhotoStrokes = null;
-      plotterState.photoSvgValidated = false;
+      invalidatePhysicalApproval();
       plotterState.photoReviewInProgress = false;
       stopCameraCapture();
       document.getElementById('pipelinePhotoImg').removeAttribute('src');
@@ -3377,7 +3460,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       selectedPhotoArtLineCanvas = null;
       selectedPhotoStyleCanvases = { ai: null, clean: null, artline: null, u2net: null }; selectedPhotoCleanStrokes = null; selectedPhotoCleanKey = null;
       plotterState.pendingPhotoStrokes = null;
-      plotterState.photoSvgValidated = false;
+      invalidatePhysicalApproval();
       document.getElementById('traceSketchButton').disabled = true;
       document.getElementById('pipelineSketchCanvas').classList.add('hidden');
       document.getElementById('pipelineSketchEmpty').classList.remove('hidden');
@@ -3818,7 +3901,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       }
       const tracedStrokes = buildPortraitStrokes();
       plotterState.pendingPhotoStrokes = tracedStrokes;
-      plotterState.photoSvgValidated = false;
+      invalidatePhysicalApproval();
       refreshPhysicalDrawButton();
       document.getElementById('validatedBanner').classList.add('hidden');
       document.getElementById('downloadSvgButton').disabled = tracedStrokes.length === 0;
@@ -4353,21 +4436,41 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       URL.revokeObjectURL(link.href);
     }
 
-    function validateGeneratedSvg() {
-      const strokes = plotterState.pendingPhotoStrokes;
+    async function validateGeneratedSvg() {
+      invalidatePhysicalApproval();
+      refreshPhysicalDrawButton();
+      const revision = plotterState.approvalRevision;
+      const strokes = plotterState.pendingPhotoStrokes?.map((stroke) => stroke.map((pt) => ({ x: pt.x, y: pt.y })));
       if (!strokes || !strokes.length || strokes.some((stroke) => stroke.length < 2 || stroke.some((pt) => !Number.isFinite(pt.x) || !Number.isFinite(pt.y) || Math.abs(pt.x) > 0.83 || Math.abs(pt.y) > 0.83))) {
         document.getElementById('validationMessage').textContent = 'Validation failed: the vector has no usable strokes or contains out-of-bounds points. Regenerate the preview.';
         return;
       }
-      plotterState.strokes = strokes.map((stroke) => stroke.map((pt) => ({ x: pt.x, y: pt.y })));
+      const settings = physicalSettings();
+      const fingerprint = physicalJobFingerprint(strokes, settings);
+      document.getElementById('validationMessage').textContent = 'Checking paths and calibration with the local service…';
+      let receipt = null;
+      let validationError = '';
+      try {
+        receipt = await robotApi('validate', { strokes, settings });
+      } catch (error) {
+        validationError = error.message;
+      }
+      if (revision !== plotterState.approvalRevision ||
+          fingerprint !== physicalJobFingerprint(plotterState.pendingPhotoStrokes, physicalSettings())) return;
+      plotterState.validationToken = receipt?.validationToken || null;
+      plotterState.validationFingerprint = fingerprint;
+      plotterState.validationExpiresAt = receipt ? Date.now() + receipt.expiresIn * 1000 : 0;
+      plotterState.strokes = strokes;
       plotterState.currentPreset = 'custom';
       plotterState.photoSvgValidated = true;
       plotterState.photoReviewInProgress = false;
       plotterState.queueIndex = 0;
-      document.getElementById('activePresetLabel').textContent = 'Validated Photo SVG';
-      document.getElementById('validationMessage').textContent = 'SVG validated: all paths fit inside the paper. Connect the robot and complete setup to draw.';
-      document.getElementById('validatedBanner').classList.remove('hidden');
-      document.getElementById('vectorStatus').textContent = '4 · Validated · ready';
+      document.getElementById('activePresetLabel').textContent = receipt ? 'Validated Photo SVG' : 'SVG Preview';
+      document.getElementById('validationMessage').textContent = receipt
+        ? 'SVG and calibration validated for 15 minutes. Connect the robot, complete setup, and confirm this exact job.'
+        : `Digital twin preview only. Physical validation failed: ${validationError}. Correct the setup and validate again before physical drawing.`;
+      document.getElementById('validatedBanner').classList.toggle('hidden', !receipt);
+      document.getElementById('vectorStatus').textContent = receipt ? '4 · Validated · ready' : '4 · Preview only';
       resetPaperCanvasBackground();
       plotterState.lastPenPaperPos = null;
       buildMotionQueueFromStrokes(plotterState.strokes);
@@ -4375,7 +4478,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       plotterState.isPlaying = false;
       document.getElementById('plotStrokeCounter').textContent = `0 / ${plotterState.flatQueue.length} pts`;
       document.getElementById('plotProgressBar').style.width = '0%';
-      document.getElementById('plotProgressLabel').textContent = 'Validated · ready to draw';
+      document.getElementById('plotProgressLabel').textContent = receipt ? 'Validated · ready to draw' : 'Digital twin preview only';
       updatePlayPauseButtonUI();
       refreshPhysicalDrawButton();
     }
@@ -5285,13 +5388,17 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       URL.revokeObjectURL(link.href);
     }
 
-    function plotCreated() {
+    async function plotCreated() {
       if (!createdStrokes || !createdStrokes.length) return;
       plotterState.pendingPhotoStrokes = createdStrokes.map((s) => s.map((pt) => ({ x: pt.x, y: pt.y })));
       selectedPhotoName = createdName;
-      validateGeneratedSvg();
-      document.getElementById('activePresetLabel').textContent = createTab === 'text' ? 'Validated Text' : 'Validated Drawing';
-      document.getElementById('createStatus').textContent = plotterState.photoSvgValidated
+      await validateGeneratedSvg();
+      if (!plotterState.photoSvgValidated) {
+        document.getElementById('createStatus').textContent = document.getElementById('validationMessage').textContent;
+        return;
+      }
+      document.getElementById('activePresetLabel').textContent = createTab === 'text' ? 'Text Preview' : 'Drawing Preview';
+      document.getElementById('createStatus').textContent = plotterState.validationToken
         ? 'Validated: press Play to plot on the digital twin, or connect the Dobot to draw.'
         : document.getElementById('validationMessage').textContent;
     }
@@ -5344,8 +5451,10 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
 
     async function refreshRobotStatus() {
       const serviceLabel = document.getElementById('robotServiceState');
+      const wasConnected = robotServiceStatus.connected;
       try {
         robotServiceStatus = await robotApi('status');
+        if (wasConnected && !robotServiceStatus.connected) invalidatePhysicalApproval('Robot disconnected. Validate again and recheck the physical setup.');
         serviceLabel.textContent = robotServiceStatus.serviceReady ? 'Local app ready' : 'Install app dependency';
         serviceLabel.className = `text-[10px] ${robotServiceStatus.serviceReady ? 'text-emerald-300' : 'text-amber-300'}`;
         const portSelect = document.getElementById('robotPortSelect');
@@ -5362,6 +5471,7 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
         document.getElementById('robotJobState').textContent = ['running', 'drawing', 'queued'].includes(job.state) ? `${job.message} · ${job.progress || 0}/${job.total || 0}` : (job.message || 'No physical job');
         document.getElementById('physicalStopButton').classList.toggle('hidden', !['running', 'drawing', 'queued', 'stopping'].includes(job.state));
       } catch (error) {
+        if (wasConnected) invalidatePhysicalApproval('Connection lost. Validate again and recheck the physical setup.');
         robotServiceStatus = { ...robotServiceStatus, connected: false };
         serviceLabel.textContent = 'Local app not running';
         serviceLabel.className = 'text-[10px] text-amber-300';
@@ -5376,6 +5486,8 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
         if (!robotServiceStatus.serviceReady) await refreshRobotStatus();
         const port = document.getElementById('robotPortSelect').value;
         if (!port) { openRobotDrawer(); throw new Error('Select the Dobot USB port first.'); }
+        if (robotServiceStatus.connected) invalidatePhysicalApproval();
+        document.querySelectorAll('.safety-check').forEach((check) => { check.checked = false; });
         openRobotDrawer();
         document.getElementById('robotServiceState').textContent = 'Reading robot pose…';
         await robotApi('connect', { port });
@@ -5384,11 +5496,42 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
     }
 
     async function disconnectPhysicalRobot() {
+      invalidatePhysicalApproval();
+      refreshPhysicalDrawButton();
       try { await robotApi('disconnect', {}); await refreshRobotStatus(); }
       catch (error) { alert(error.message); }
     }
 
+    function physicalJobFingerprint(strokes = plotterState.strokes, settings = physicalSettings()) {
+      return JSON.stringify({ strokes, settings });
+    }
+
+    function invalidatePhysicalApproval(message = 'Drawing or calibration changed. Validate the SVG again before physical plotting.') {
+      const hadApproval = plotterState.photoSvgValidated;
+      plotterState.photoSvgValidated = false;
+      plotterState.validationToken = null;
+      plotterState.validationFingerprint = null;
+      plotterState.validationExpiresAt = 0;
+      plotterState.approvalRevision++;
+      document.querySelectorAll('.safety-check').forEach((check) => { check.checked = false; });
+      closePhysicalConfirm();
+      document.getElementById('validatedBanner')?.classList.add('hidden');
+      if (hadApproval) {
+        document.getElementById('validationMessage').textContent = message;
+        document.getElementById('vectorStatus').textContent = '4 · Revalidation required';
+      }
+    }
+
+    function onPenCalibrationChanged() {
+      invalidatePhysicalApproval();
+      refreshPhysicalDrawButton();
+    }
+
     function refreshPhysicalDrawButton() {
+      if (plotterState.photoSvgValidated && ((plotterState.validationToken && Date.now() >= plotterState.validationExpiresAt) ||
+          plotterState.validationFingerprint !== physicalJobFingerprint())) {
+        invalidatePhysicalApproval('Validation expired or the job changed. Validate the SVG again.');
+      }
       const checkedCount = document.querySelectorAll('.safety-check:checked').length;
       const badge = document.getElementById('safetyTabBadge');
       if (badge) {
@@ -5397,18 +5540,23 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       }
       const button = document.getElementById('realDrawButton');
       if (!button) return;
-      const ready = !!(robotServiceStatus.connected && plotterState.photoSvgValidated && plotterState.strokes.length && checkedCount === 4);
+      const ready = !!(robotServiceStatus.connected && plotterState.photoSvgValidated && plotterState.validationToken && plotterState.strokes.length && checkedCount === 4 && !['queued', 'drawing', 'running', 'stopping'].includes(robotServiceStatus.job?.state));
       button.disabled = !ready;
       button.title = ready ? 'Review the final confirmation before sending this validated SVG' : 'Requires connection, validated SVG, and all four physical setup checks';
     }
 
+    function calibrationNumber(id) {
+      const value = document.getElementById(id).value.trim();
+      return value === '' ? NaN : Number(value);
+    }
+
     function physicalSettings() {
       return {
-        centerX: Number(document.getElementById('paperCenterXInput').value),
-        centerY: Number(document.getElementById('paperCenterYInput').value),
-        paperSize: Number(document.getElementById('paperSizeInput').value),
-        penUpZ: Number(document.getElementById('penUpZInput').value),
-        penDownZ: Number(document.getElementById('penDownZInput').value),
+        centerX: calibrationNumber('paperCenterXInput'),
+        centerY: calibrationNumber('paperCenterYInput'),
+        paperSize: calibrationNumber('paperSizeInput'),
+        penUpZ: calibrationNumber('penUpZInput'),
+        penDownZ: calibrationNumber('penDownZInput'),
         speed: 10
       };
     }
@@ -5416,28 +5564,46 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
     function startPhysicalDrawing() {
       refreshPhysicalDrawButton();
       if (document.getElementById('realDrawButton').disabled) return;
+      plotterState.physicalConfirmation = JSON.parse(JSON.stringify({
+        strokes: plotterState.strokes, settings: physicalSettings(), validationToken: plotterState.validationToken
+      }));
       const count = plotterState.strokes.reduce((sum, stroke) => sum + stroke.length, 0);
-      document.getElementById('physicalJobSummary').textContent = `${plotterState.strokes.length} paths · ${count.toLocaleString()} points · ${document.getElementById('paperSizeInput').value} mm paper · 10% speed.`;
+      const settings = plotterState.physicalConfirmation.settings;
+      document.getElementById('physicalJobSummary').textContent = `${plotterState.strokes.length} paths · ${count.toLocaleString()} points · ${settings.paperSize} mm paper centered at X ${settings.centerX}, Y ${settings.centerY} mm · Pen up Z ${settings.penUpZ}, down Z ${settings.penDownZ} mm · ${settings.speed}% speed.`;
       const modal = document.getElementById('physicalConfirmModal');
       modal.classList.remove('hidden'); modal.classList.add('flex');
     }
 
-    function closePhysicalConfirm() { const modal = document.getElementById('physicalConfirmModal'); modal.classList.add('hidden'); modal.classList.remove('flex'); }
+    function closePhysicalConfirm() {
+      plotterState.physicalConfirmation = null;
+      const modal = document.getElementById('physicalConfirmModal');
+      modal?.classList.add('hidden'); modal?.classList.remove('flex');
+    }
 
     async function sendPhysicalDrawing() {
+      refreshPhysicalDrawButton();
+      const confirmedJob = plotterState.physicalConfirmation;
+      if (!confirmedJob || document.getElementById('realDrawButton').disabled ||
+          confirmedJob.validationToken !== plotterState.validationToken ||
+          physicalJobFingerprint(confirmedJob.strokes, confirmedJob.settings) !== physicalJobFingerprint()) {
+        closePhysicalConfirm();
+        return;
+      }
       const payload = {
         validated: plotterState.photoSvgValidated,
         confirmed: true,
         checks: { workspace: document.getElementById('safety-workspace').checked, pen: document.getElementById('safety-pen').checked, clearance: document.getElementById('safety-clearance').checked, operator: document.getElementById('safety-stop').checked },
-        settings: physicalSettings(),
-        strokes: plotterState.strokes
+        ...confirmedJob
       };
-      closePhysicalConfirm();
+      invalidatePhysicalApproval('Job submitted. Validate again before another physical drawing.');
+      refreshPhysicalDrawButton();
       try { await robotApi('draw', payload); openRobotDrawer(); await refreshRobotStatus(); }
       catch (error) { alert(error.message); }
     }
 
     async function stopPhysicalDrawing() {
+      invalidatePhysicalApproval();
+      refreshPhysicalDrawButton();
       try { await robotApi('stop', {}); await refreshRobotStatus(); }
       catch (error) { alert(error.message); }
     }
@@ -5649,15 +5815,20 @@ print("Dobot Magician Classic 3D Hierarchy Created Successfully!")</pre>
       }
     }
 
+    let canvasRenderWidth = 0, canvasRenderHeight = 0;
     function onWindowResize() {
       const container = document.getElementById('threeCanvasHost');
       if (!container || !renderer) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w < 10 || h < 10) return;
+      if (w === canvasRenderWidth && h === canvasRenderHeight) return;
+      canvasRenderWidth = w;
+      canvasRenderHeight = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
+      if (scene) renderer.render(scene, camera);
     }
 
     function animateLoop() {

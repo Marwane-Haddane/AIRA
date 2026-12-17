@@ -109,10 +109,30 @@ Setup: fresh start of `AIRA.exe` (or `.venv\Scripts\python.exe aira_desktop.py`)
 | J3 | Pen Up / Pen Down | Pen moves accordingly | | |
 | J4 | Draw SVG → confirm dialog | "Draw this SVG on the Dobot?" shows; Cancel = nothing happens | | |
 | J5 | Draw small preset | Drawing matches preview, stays on paper | | |
-| J6 | Stop job mid-draw | Arm stops fast, pen lifts | | |
+| J6 | Stop job mid-draw | Force-stop requested; no further movement queued. Use physical stop as needed. No automatic pen lift | | |
 | J7 | Unplug USB mid-draw | Error shown, app still alive | | |
 | J8 | Close app mid-draw | Robot stops | | |
 | J9 | Disconnect | Status "disconnected" | | |
+
+## K. Validation changes (start with robot disconnected)
+
+| ID | Step | Expected | ✅❌⚠️ | Remark |
+|---|---|---|---|---|
+| K1 | Validate a small SVG with the local service running | Paths and physical calibration checked; receipt valid for 15 minutes | | |
+| K2 | Tick a setup check, then change paper center, size or either pen height | Validation and all checks reset; Draw disabled | | |
+| K3 | Validate a photo, then select a preset or retrace it | Approval cleared; Draw disabled | | |
+| K4 | Set pen-up Z 2 and pen-down Z 10, then validate | Physical validation explains height ordering; digital twin preview still available | | |
+| K5 | Validate, wait 15 minutes | Physical validation expires; revalidation required | | |
+| K6 | Preview an SVG with more than 150 paths | Digital twin usable; physical job blocked with path limit message | | |
+| K7 | With supervised hardware, open confirmation, cancel, then reopen | Summary includes paper center/size, both pen heights and speed; cancel sends no job | | |
+| K8 | Stop or disconnect during a supervised physical job | Stop requested before link closes; validate and recheck before another job | | |
+
+Automated checks (no hardware, no model downloads):
+
+```powershell
+python -m unittest discover -s tests -v
+node --test tests/robot_safety_ui.cjs
+```
 
 ---
 

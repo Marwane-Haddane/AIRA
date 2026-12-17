@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import base64
+import hashlib
 import math
 import os
+import secrets
 import struct
 import subprocess
 import tempfile
@@ -37,6 +39,7 @@ MAX_REACH_MM = 320.0
 PAPER_MAX_MM = 140.0
 ARTLINE_RUNNER = ROOT / "artline_runner.py"
 SKETCH_LOCK = threading.Lock()
+VALIDATION_TTL_SECONDS = 15 * 60
 
 
 class DobotProtocolError(RuntimeError):
@@ -54,6 +57,7 @@ class DobotLink:
         self.job_thread: threading.Thread | None = None
         self.job: dict[str, Any] = {"state": "idle", "progress": 0, "total": 0, "message": "Ready"}
         self.last_pose: dict[str, Any] | None = None
+        self.validations: dict[str, tuple[str, float]] = {}
 
     @staticmethod
     def _frame(command_id: int, rw: int, queued: int, params: bytes = b"") -> bytes:
@@ -144,11 +148,65 @@ class DobotLink:
     def disconnect(self) -> None:
         with self.lock:
             if self.port is not None:
+                self.stop_job()
                 try:
                     self.port.close()
                 finally:
                     self.port = None
                     self.port_name = None
+
+    @staticmethod
+    def _prepare_job(payload: dict[str, Any]) -> tuple[list, dict[str, float], str]:
+        """Normalize and copy the submitted job before validation or thread handoff."""
+        try:
+            if not isinstance(payload, dict) or not isinstance(payload.get("settings"), dict):
+                raise ValueError
+            settings = {}
+            for key in ("centerX", "centerY", "paperSize", "penUpZ", "penDownZ", "speed"):
+                value = payload["settings"][key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError
+                settings[key] = float(value)
+                if not math.isfinite(settings[key]):
+                    raise ValueError
+            raw_strokes = payload.get("strokes")
+            if not isinstance(raw_strokes, list) or not 1 <= len(raw_strokes) <= 150:
+                raise DobotProtocolError("The SVG must contain 1 to 150 paths; reduce detail before drawing")
+            strokes = []
+            for stroke in raw_strokes:
+                if not isinstance(stroke, list) or not 2 <= len(stroke) <= 12000:
+                    raise DobotProtocolError("Each SVG path must contain 2 to 12000 points")
+                path = []
+                for point in stroke:
+                    if not isinstance(point, dict):
+                        raise ValueError
+                    coords = {}
+                    for key in ("x", "y"):
+                        value = point[key]
+                        if isinstance(value, bool) or not isinstance(value, (int, float)):
+                            raise ValueError
+                        coords[key] = float(value)
+                    path.append(coords)
+                strokes.append(path)
+            mapped = DobotLink._mapped_strokes(strokes, settings)
+            canonical = json.dumps({"strokes": strokes, "settings": settings}, sort_keys=True,
+                                   separators=(",", ":"), allow_nan=False)
+            return mapped, settings, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise DobotProtocolError("Drawing paths and all calibration settings must contain finite numbers") from exc
+
+    def validate_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Issue a short-lived, single-use receipt without touching the robot."""
+        strokes, _, fingerprint = self._prepare_job(payload)
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            now = time.monotonic()
+            self.validations = {key: value for key, value in self.validations.items() if value[1] > now}
+            while len(self.validations) >= 32:
+                del self.validations[next(iter(self.validations))]
+            self.validations[token] = (fingerprint, now + VALIDATION_TTL_SECONDS)
+        return {"ok": True, "validationToken": token, "expiresIn": VALIDATION_TTL_SECONDS,
+                "paths": len(strokes), "points": sum(map(len, strokes))}
 
     @staticmethod
     def _mapped_strokes(strokes: list[list[dict[str, float]]], settings: dict[str, Any]) -> list[list[tuple[float, float]]]:
@@ -162,6 +220,8 @@ class DobotLink:
             raise DobotProtocolError(f"Paper size must be between 20 and {PAPER_MAX_MM:g} mm")
         if not -5 <= float(settings["penDownZ"]) <= 10 or not 2 <= float(settings["penUpZ"]) <= 40:
             raise DobotProtocolError("Pen heights are outside the allowed setup range")
+        if float(settings["penUpZ"]) <= float(settings["penDownZ"]):
+            raise DobotProtocolError("Pen-up Z must be above pen-down Z")
         speed = float(settings["speed"])
         if not 5 <= speed <= 30:
             raise DobotProtocolError("Physical plotting speed must be between 5% and 30%")
@@ -190,20 +250,26 @@ class DobotLink:
         return mapped
 
     def start_draw(self, payload: dict[str, Any]) -> None:
-        if self.port is None:
-            raise DobotProtocolError("Connect the Dobot before sending a drawing")
-        if self.job_thread and self.job_thread.is_alive():
-            raise DobotProtocolError("A physical drawing is already running")
+        strokes, settings, fingerprint = self._prepare_job(payload)
         if payload.get("confirmed") is not True or payload.get("validated") is not True:
             raise DobotProtocolError("The drawing needs SVG validation and operator confirmation")
-        if not all(payload.get("checks", {}).get(key) is True for key in ("workspace", "pen", "clearance", "operator")):
+        checks = payload.get("checks")
+        if not isinstance(checks, dict) or not all(checks.get(key) is True for key in ("workspace", "pen", "clearance", "operator")):
             raise DobotProtocolError("Complete all four physical setup checks before drawing")
-        strokes = self._mapped_strokes(payload.get("strokes", []), payload.get("settings", {}))
-        settings = payload["settings"]
-        self.cancel_event.clear()
-        self.job = {"state": "queued", "progress": 0, "total": sum(len(path) + 3 for path in strokes), "message": "Preparing the physical drawing"}
-        self.job_thread = threading.Thread(target=self._draw_worker, args=(strokes, settings), daemon=True)
-        self.job_thread.start()
+        token = payload.get("validationToken")
+        with self.lock:
+            if self.port is None:
+                raise DobotProtocolError("Connect the Dobot before sending a drawing")
+            if self.job_thread and self.job_thread.is_alive():
+                raise DobotProtocolError("A physical drawing is already running")
+            receipt = self.validations.get(token) if isinstance(token, str) else None
+            if receipt is None or receipt[1] <= time.monotonic() or receipt[0] != fingerprint:
+                raise DobotProtocolError("Validate this exact drawing and calibration again before drawing")
+            del self.validations[token]
+            self.cancel_event.clear()
+            self.job = {"state": "queued", "progress": 0, "total": 1 + sum(len(path) + 3 for path in strokes), "message": "Preparing the physical drawing"}
+            self.job_thread = threading.Thread(target=self._draw_worker, args=(strokes, settings), daemon=True)
+            self.job_thread.start()
 
     def _wait_for_index(self, target: int, timeout: float = 45.0) -> None:
         deadline = time.monotonic() + timeout
@@ -227,6 +293,8 @@ class DobotLink:
             speed = float(settings["speed"])
             current_r = pose["r"]
             with self.lock:
+                if self.cancel_event.is_set():
+                    raise DobotProtocolError("Drawing stopped by operator")
                 # Conservative speed ratios and online queued PTP line motion.
                 self._request(83, rw=1, queued=0, params=struct.pack("<2f", speed, speed))
                 self._request(245, rw=1, queued=0)
@@ -250,7 +318,10 @@ class DobotLink:
                 if self.cancel_event.is_set():
                     raise DobotProtocolError("Drawing stopped by operator")
                 params = struct.pack("<B4f", 2, x, y, z, current_r)  # MOVL_XYZ
-                raw = self._request(84, rw=1, queued=1, params=params, timeout=3.0)
+                with self.lock:
+                    if self.cancel_event.is_set():
+                        raise DobotProtocolError("Drawing stopped by operator")
+                    raw = self._request(84, rw=1, queued=1, params=params, timeout=3.0)
                 if len(raw) != 8:
                     raise DobotProtocolError("The robot did not accept a queued movement")
                 last_index = struct.unpack("<Q", raw)[0]
@@ -260,8 +331,11 @@ class DobotLink:
 
             if last_index:
                 self._wait_for_index(last_index, timeout=max(60.0, total * 0.8))
-            self._request(241, rw=1, queued=0)
-            self.job.update(state="complete", progress=total, message="Drawing complete")
+            with self.lock:
+                if self.cancel_event.is_set():
+                    raise DobotProtocolError("Drawing stopped by operator")
+                self._request(241, rw=1, queued=0)
+                self.job.update(state="complete", progress=total, message="Drawing complete")
         except Exception as exc:
             try:
                 with self.lock:
@@ -272,14 +346,19 @@ class DobotLink:
             self.job.update(state="stopped" if self.cancel_event.is_set() else "error", message=str(exc))
 
     def stop_job(self) -> None:
+        # Signal immediately even if a serial request currently owns the lock.
         self.cancel_event.set()
-        if self.port is not None:
-            try:
-                with self.lock:
+        with self.lock:
+            self.cancel_event.set()
+            self.validations.clear()
+            if self.port is not None:
+                try:
                     self._request(242, rw=1, queued=0, timeout=1.5)
-            except Exception:
-                pass
-        self.job.update(state="stopping", message="Stop requested · use the robot's physical stop if needed")
+                except Exception:
+                    pass
+            active = self.job_thread is not None and self.job_thread.is_alive()
+            self.job.update(state="stopping" if active else "stopped",
+                            message="Stop requested · use the robot's physical stop if needed")
 
     def status(self, read_pose: bool = False) -> dict[str, Any]:
         pose = self.last_pose
@@ -316,7 +395,10 @@ class RoboGeniusHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         if length < 1 or length > 12_000_000:
             raise ValueError("Invalid request size")
-        return json.loads(self.rfile.read(length).decode("utf-8"))
+        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(body, dict):
+            raise ValueError("Expected a JSON object")
+        return body
 
     def do_GET(self) -> None:  # noqa: N802
         route = self.path.split("?", 1)[0]
@@ -499,6 +581,8 @@ class RoboGeniusHandler(BaseHTTPRequestHandler):
             elif route == "/api/disconnect":
                 LINK.disconnect()
                 self._json(200, {"ok": True})
+            elif route == "/api/validate":
+                self._json(200, LINK.validate_job(body))
             elif route == "/api/draw":
                 LINK.start_draw(body)
                 self._json(202, {"ok": True, "job": LINK.job})
